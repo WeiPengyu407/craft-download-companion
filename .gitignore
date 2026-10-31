@@ -1,0 +1,16 @@
+node_modules/
+work/
+outputs/
+dist/
+coverage/
+*.log
+*.part
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc

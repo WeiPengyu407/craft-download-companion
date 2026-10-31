@@ -1,0 +1,23 @@
+name: 功能建议
+description: 描述玩家遇到的问题和希望改善的流程。
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到了什么问题？
+      description: 请描述具体场景，而不只是一个功能名称。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望怎样改善？
+      description: 可附操作示例或草图；也欢迎说明现有替代办法。
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 与当前项目范围的关系
+      description: 本工具专注新建版本与 PCL 配合。整合包、账号、启动游戏和旧实例升级不在首版范围内。

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用指南与已知限制
+    url: https://github.com/WeiPengyu407/craft-download-companion/blob/main/docs/usage.md
+    about: 目录核对、缓存和常见故障处理。
+  - name: 私下报告安全问题
+    url: https://github.com/WeiPengyu407/craft-download-companion/security/advisories/new
+    about: 涉及越界写入、错误覆盖或执行风险时，请勿在公开 Issue 中披露攻击细节。

@@ -1,0 +1,46 @@
+name: 问题反馈
+description: 报告下载、目录识别、安装或界面问题。
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先查看 README 和已有 Issue。涉及越界写入、执行风险等安全问题，请通过 Security 页私下报告。
+        日志请去掉访问令牌、账号信息和个人路径，不要上传整个游戏目录。
+  - type: input
+    id: app-version
+    attributes:
+      label: 方块补全版本与来源
+      placeholder: 0.1.0-preview.1，GitHub Release / 自行构建及提交号
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境与安装目标
+      description: Windows 版本、系统架构、PCL 版本、Minecraft 与组件版本、下载源策略。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 选择……
+        2. 核对的目录结构是……
+        3. 点击……后出现……
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 期望结果与实际结果
+      description: 请区分下载成功、PCL 已识别、游戏已启动这几个阶段。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误信息或经脱敏的日志
+      description: 可从「下载任务 → 查看日志文件」取得。截图可以补充，但请尽量保留可复制的错误文本。
+      render: text

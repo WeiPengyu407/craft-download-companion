@@ -1,0 +1,48 @@
+{
+  "name": "craft-download-companion",
+  "productName": "方块补全",
+  "version": "0.1.0",
+  "description": "方块补全：与 PCL2 配合使用的独立 Minecraft Java 版下载工具",
+  "main": "src/main.cjs",
+  "license": "MIT",
+  "author": "Craft Download Companion contributors",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "smoke": "node scripts/smoke.cjs",
+    "package:win": "node scripts/package.cjs"
+  },
+  "dependencies": {
+    "@xmcl/core": "2.15.1",
+    "@xmcl/installer": "6.1.2",
+    "undici": "7.30.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "electron": "45.2.1"
+  },
+  "overrides": {
+    "undici": "7.30.1",
+    "minimatch": "11.0.1",
+    "glob": "14.0.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WeiPengyu407/craft-download-companion.git"
+  },
+  "homepage": "https://github.com/WeiPengyu407/craft-download-companion#readme",
+  "bugs": {
+    "url": "https://github.com/WeiPengyu407/craft-download-companion/issues"
+  },
+  "keywords": [
+    "minecraft",
+    "pcl2",
+    "downloader",
+    "electron",
+    "forge",
+    "fabric"
+  ]
+}

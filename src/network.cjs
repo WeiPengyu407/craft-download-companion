@@ -1,0 +1,118 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { request, EnvHttpProxyAgent, interceptors } = require('undici');
+const { validFile } = require('./files.cjs');
+const MIRROR = 'https://bmclapi2.bangbang93.com';
+function officialUrl(value) {
+  const u = new URL(value);
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('下载地址必须是 HTTP(S)，且不得含用户名和密码。');
+  if (u.hostname === 'files.minecraftforge.net' && u.pathname.startsWith('/maven/')) { u.hostname = 'maven.minecraftforge.net'; u.pathname = u.pathname.slice(6); }
+  if (u.hostname.endsWith('mojang.com') || u.hostname.endsWith('minecraft.net') || u.hostname.endsWith('forgecdn.net') || u.hostname.endsWith('minecraftforge.net') || u.hostname === 'dl.liteloader.com') u.protocol = 'https:';
+  return u.href;
+}
+function mirrorUrl(value, mirror = MIRROR) {
+  const u = new URL(officialUrl(value)), base = mirror.replace(/\/$/, '');
+  if (['piston-meta.mojang.com', 'launchermeta.mojang.com', 'piston-data.mojang.com', 'launcher.mojang.com'].includes(u.hostname)) return base + u.pathname + u.search;
+  if (u.hostname === 'resources.download.minecraft.net') return base + '/assets' + u.pathname;
+  if (['libraries.minecraft.net', 'maven.minecraftforge.net', 'maven.fabricmc.net'].includes(u.hostname)) return base + '/maven' + u.pathname;
+  if (u.hostname === 'maven.neoforged.net') return base + '/maven' + u.pathname.replace(/^\/releases/, '');
+  if (u.hostname === 'meta.fabricmc.net') return base + '/fabric-meta' + u.pathname;
+  if (u.hostname === 'dl.liteloader.com' && u.pathname === '/versions/versions.json') return base + '/maven/com/mumfrey/liteloader/versions.json';
+  if (u.hostname === 'dl.liteloader.com' && u.pathname.startsWith('/versions/')) return base + '/maven' + u.pathname.slice('/versions'.length);
+  if (u.hostname === 'repo.mumfrey.com') return base + '/maven' + u.pathname.replace(/^\/content\/repositories\/[^/]+/, '');
+  if (u.hostname === 'repo.spongepowered.org') return base + '/maven' + u.pathname.replace(/^\/(?:maven|repository\/[^/]+)/, '');
+  return null;
+}
+function sourceUrls(value, config = {}) {
+  const values = (Array.isArray(value) ? value : [value]).map(officialUrl);
+  const mirrored = values.map(x => mirrorUrl(x, config.mirror || MIRROR)).filter(Boolean);
+  if (config.mode === 'official') return [...new Set(values)];
+  if (config.mode === 'mirror') return [...new Set([...mirrored, ...values])];
+  return [...new Set([...values, ...mirrored])];
+}
+function validateConfig(config) {
+  if (!['auto', 'official', 'mirror'].includes(config.mode)) throw new Error('未知下载源模式。');
+  const u = new URL(config.mirror || MIRROR);
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('镜像地址需要是无查询参数的 HTTPS 地址。');
+  return { mode: config.mode, mirror: u.href.replace(/\/$/, '') };
+}
+class Network {
+  constructor(config = {}, { signal, log = () => {}, progress = () => {}, proxy } = {}) {
+    this.config = { mode: 'auto', mirror: MIRROR, ...config }; this.signal = signal; this.log = log; this.progress = progress;
+    this.dispatcher = new EnvHttpProxyAgent({ connections: 8, connect: { timeout: 15000 }, ...(proxy ? { httpsProxy: proxy, httpProxy: proxy } : {}) }).compose(interceptors.redirect({ maxRedirections: 5 }));
+    this.bytes = 0;
+  }
+  urls(value) { return sourceUrls(value, this.config); }
+  async response(url, { signal, headers = {} } = {}) {
+    return request(officialUrl(url), { dispatcher: this.dispatcher, method: 'GET', headersTimeout: 20000, bodyTimeout: 30000, headers: { 'user-agent': 'CraftDownloadCompanion/0.1.0 (Minecraft installer)', 'accept-encoding': 'identity', ...headers }, signal: signal || this.signal });
+  }
+  async text(value, { json = false, urls, maxBytes = 64 * 1024 * 1024 } = {}) {
+    const errors = [];
+    for (const url of urls || this.urls(value)) {
+      this.signal?.throwIfAborted();
+      try {
+        const res = await this.response(url);
+        if (res.statusCode !== 200) { await res.body.dump(); throw new Error(`HTTP ${res.statusCode}`); }
+        let size = 0; const chunks = [];
+        for await (const chunk of res.body) { size += chunk.length; if (size > maxBytes) { res.body.destroy(); throw new Error('清单过大，已停止读取。'); } chunks.push(chunk); }
+        const str = Buffer.concat(chunks).toString('utf8'); return json ? JSON.parse(str) : str;
+      } catch (e) { if (this.signal?.aborted) throw e; errors.push(`${new URL(url).host}: ${e.message}`); this.log(`来源读取失败，尝试下一来源：${errors.at(-1)}`); }
+    }
+    throw new Error('无法获取在线清单。\n' + errors.join('\n'));
+  }
+  json(url, options = {}) { return this.text(url, { ...options, json: true }); }
+  async download(value, dest, info = {}, { urls, reuse, overwrite = true, validate } = {}) {
+    this.signal?.throwIfAborted();
+    if (!overwrite && !info.sha1 && !info.sha256 && !info.md5 && await fs.stat(dest).catch(() => null)) throw new Error(`同名文件已存在，缺少可靠校验值，未覆盖：${dest}`);
+    if (await validFile(dest, info)) {
+      try { if (validate) await validate(dest); return; }
+      catch (e) { if (!overwrite) throw e; await fs.rm(dest); }
+    }
+    if (!overwrite && await fs.stat(dest).catch(() => null)) throw new Error(`文件已存在且内容不同，不会覆盖：${dest}`);
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    if (reuse && (info.sha1 || info.sha256 || info.md5) && await validFile(reuse, info)) { await fs.copyFile(reuse, dest); return; }
+    const part = dest + '.part', errors = [];
+    for (const url of urls || this.urls(value)) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        this.signal?.throwIfAborted();
+        try {
+          let offset = (await fs.stat(part).catch(() => null))?.size || 0;
+          if (!info.sha1 && !info.sha256 && !info.md5) offset = 0;
+          if (info.size > 0 && offset >= info.size) offset = 0;
+          const res = await this.response(url, { headers: offset ? { range: `bytes=${offset}-` } : {} });
+          if (![200, 206].includes(res.statusCode)) { await res.body.dump(); throw new Error(`HTTP ${res.statusCode}`); }
+          if (res.statusCode === 206 && (!offset || !String(res.headers['content-range']).startsWith(`bytes ${offset}-`))) { res.body.destroy(); await fs.rm(part, { force: true }); throw new Error('服务器返回的续传位置不匹配。'); }
+          if (res.statusCode === 200) offset = 0;
+          const file = await fs.open(part, offset ? 'a' : 'w'); let written = offset;
+          try {
+            for await (const chunk of res.body) {
+              this.signal?.throwIfAborted(); await file.writeFile(chunk); written += chunk.length; this.bytes += chunk.length;
+              if (info.size > 0 && written > info.size) { res.body.destroy(); throw new Error('下载内容超出清单大小。'); }
+              this.progress({ bytes: this.bytes, file: path.basename(dest), source: new URL(url).host });
+            }
+            await file.sync();
+          } finally { await file.close(); }
+          if (!await validFile(part, info)) { await fs.rm(part, { force: true }); throw new Error('文件校验失败，已丢弃错误内容。'); }
+          if (validate) try { await validate(part); } catch (e) { await fs.rm(part, { force: true }); throw new Error('下载内容格式不正确：' + e.message); }
+          if (overwrite) await fs.rename(part, dest);
+          else { await fs.copyFile(part, dest, require('node:fs').constants.COPYFILE_EXCL); await fs.rm(part); }
+          return;
+        } catch (e) {
+          if (this.signal?.aborted) throw e;
+          if (['ENOSPC', 'EACCES', 'EPERM', 'EEXIST'].includes(e.code)) throw e;
+          errors.push(`${new URL(url).host}: ${e.message}`); this.log(`下载重试 ${path.basename(dest)}：${errors.at(-1)}`);
+        }
+      }
+    }
+    throw new Error(`下载失败：${path.basename(dest)}\n${errors.join('\n')}`);
+  }
+  async close() { await this.dispatcher.close(); }
+}
+async function parallel(items, fn, concurrency = 8) {
+  let cursor = 0, failure;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (!failure) { const i = cursor++; if (i >= items.length) break; try { await fn(items[i], i); } catch (e) { failure = e; } }
+  }));
+  if (failure) throw failure;
+}
+module.exports = { Network, MIRROR, officialUrl, mirrorUrl, sourceUrls, validateConfig, parallel };
