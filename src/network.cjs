@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { request, EnvHttpProxyAgent, interceptors } = require('undici');
-const { validFile } = require('./files.cjs');
+const { validFile, removeTemporaryFile } = require('./files.cjs');
 const MIRROR = 'https://bmclapi2.bangbang93.com';
 function officialUrl(value) {
   const u = new URL(value);
@@ -40,7 +40,7 @@ class Network {
   constructor(config = {}, { signal, log = () => {}, progress = () => {}, proxy } = {}) {
     this.config = { mode: 'auto', mirror: MIRROR, ...config }; this.signal = signal; this.log = log; this.progress = progress;
     this.dispatcher = new EnvHttpProxyAgent({ connections: 8, connect: { timeout: 15000 }, ...(proxy ? { httpsProxy: proxy, httpProxy: proxy } : {}) }).compose(interceptors.redirect({ maxRedirections: 5 }));
-    this.bytes = 0;
+    this.bytes = 0; this.warnings = [];
   }
   urls(value) { return sourceUrls(value, this.config); }
   async response(url, { signal, headers = {} } = {}) {
@@ -61,11 +61,22 @@ class Network {
     throw new Error('无法获取在线清单。\n' + errors.join('\n'));
   }
   json(url, options = {}) { return this.text(url, { ...options, json: true }); }
+  async cleanPart(part) {
+    try { await removeTemporaryFile(part); }
+    catch (e) {
+      const message = `文件已保存，但下载临时文件暂未清理（${part}）：${e.code || e.message}`;
+      this.warnings.push(message); this.log(message);
+    }
+  }
   async download(value, dest, info = {}, { urls, reuse, overwrite = true, validate } = {}) {
     this.signal?.throwIfAborted();
     if (!overwrite && !info.sha1 && !info.sha256 && !info.md5 && await fs.stat(dest).catch(() => null)) throw new Error(`同名文件已存在，缺少可靠校验值，未覆盖：${dest}`);
     if (await validFile(dest, info)) {
-      try { if (validate) await validate(dest); return; }
+      try {
+        if (validate) await validate(dest);
+        if ((info.sha1 || info.sha256 || info.md5) && await validFile(dest + '.part', info).catch(() => false)) await this.cleanPart(dest + '.part');
+        return;
+      }
       catch (e) { if (!overwrite) throw e; await fs.rm(dest); }
     }
     if (!overwrite && await fs.stat(dest).catch(() => null)) throw new Error(`文件已存在且内容不同，不会覆盖：${dest}`);
@@ -95,7 +106,7 @@ class Network {
           if (!await validFile(part, info)) { await fs.rm(part, { force: true }); throw new Error('文件校验失败，已丢弃错误内容。'); }
           if (validate) try { await validate(part); } catch (e) { await fs.rm(part, { force: true }); throw new Error('下载内容格式不正确：' + e.message); }
           if (overwrite) await fs.rename(part, dest);
-          else { await fs.copyFile(part, dest, require('node:fs').constants.COPYFILE_EXCL); await fs.rm(part); }
+          else { await fs.copyFile(part, dest, require('node:fs').constants.COPYFILE_EXCL); await this.cleanPart(part); }
           return;
         } catch (e) {
           if (this.signal?.aborted) throw e;

@@ -117,6 +117,7 @@ function progress(s) {
   if (now - speedSample.time > 800) { currentSpeed = Math.max(0, ((s.bytes || 0) - speedSample.bytes) / ((now - speedSample.time) / 1000)); speedSample = { time: now, bytes: s.bytes || 0 }; }
   $('speed-text').textContent = `${((s.bytes || 0) / 1048576).toFixed(1)} MB${busy ? ` · ${(currentSpeed / 1048576).toFixed(1)} MB/s` : ''}${s.source ? ' · ' + s.source : ''}`;
   $('task-error').hidden = !s.error; $('task-error').textContent = s.error || '';
+  $('task-warning').hidden = !s.warning; $('task-warning').textContent = s.warning || '';
   $('task-log').textContent = (s.logs || []).join('\n'); $('task-log').scrollTop = $('task-log').scrollHeight;
   $('cancel-task').hidden = !busy; $('cancel-task').disabled = s.cancellable === false;
   $('retry-task').hidden = !lastRequest || !['error', 'cancelled'].includes(s.status);

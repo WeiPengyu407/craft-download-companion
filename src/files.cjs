@@ -23,6 +23,16 @@ async function noSymlinks(root, dest) {
   }
 }
 async function exists(p) { return fs.stat(p).then(() => true, () => false); }
+async function removeTemporaryFile(p) {
+  for (let attempt = 0; ; attempt++) {
+    try { await fs.unlink(p); return; }
+    catch (e) {
+      if (e.code === 'ENOENT') return;
+      if (attempt === 6 || !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(e.code)) throw e;
+      await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+    }
+  }
+}
 async function hashFile(p, algorithm = 'sha1') {
   const hash = crypto.createHash(algorithm);
   for await (const chunk of createReadStream(p)) hash.update(chunk);
@@ -49,4 +59,4 @@ async function walk(root) {
   }
   await visit(root); return out;
 }
-module.exports = { versionName, within, noSymlinks, exists, hashFile, validFile, writeJson, walk };
+module.exports = { versionName, within, noSymlinks, exists, hashFile, validFile, writeJson, walk, removeTemporaryFile };

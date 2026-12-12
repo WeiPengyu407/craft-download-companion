@@ -5,14 +5,14 @@ const { Catalog } = require('./catalog.cjs'); const { discover, inspectRoot } = 
 const { InstallJob } = require('./installer.cjs'); const { writeJson } = require('./files.cjs');
 app.setName('CraftDownloadCompanion');
 if (process.env.CRAFT_DATA_DIR) app.setPath('userData', path.resolve(process.env.CRAFT_DATA_DIR));
-let win, settings, net, catalog, job, lastState, lastOutput, proxy, quitting = false;
+let win, settings, net, catalog, job, runningJob, lastState, lastOutput, proxy, quitting = false, closePending = false;
 let candidates = [], confirmations = new Map();
 const uiFile = path.join(__dirname, '..', 'ui', 'index.html');
 const dataDir = app.getPath('userData');
 function send(s) { lastState = s; if (!win?.isDestroyed()) win.webContents.send('progress', s); }
 async function saveSettings() { await writeJson(path.join(dataDir, 'settings.json'), settings); }
 async function resetCatalog() { if (net) await net.close(); net = new Network(settings.network, { proxy }); catalog = new Catalog(net); }
-function active() { return job && lastState?.status === 'working'; }
+function active() { return Boolean(runningJob); }
 function register(name, fn) {
   ipcMain.handle(name, async (event, ...args) => {
     if (event.sender !== win?.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('不允许的请求来源。');
@@ -23,7 +23,7 @@ function begin(task) {
   if (active()) throw new Error('已有下载任务正在进行。');
   job = new InstallJob({ dataDir, config: settings.network, proxy });
   job.on('progress', send); lastState = { status: 'working', phase: '准备下载', cancellable: true, completed: 0, total: 0, bytes: 0, logs: [] }; send(lastState);
-  const running = task(job); running.then(r => { lastOutput = typeof r === 'string' ? r : r.output; }).catch(() => {}); return true;
+  runningJob = task(job).then(r => { lastOutput = typeof r === 'string' ? r : r.output; }, () => {}).finally(() => { runningJob = null; }); return true;
 }
 app.whenReady().then(async () => {
   settings = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8').then(JSON.parse).catch(() => ({}));
@@ -92,8 +92,19 @@ app.whenReady().then(async () => {
   win.on('close', e => {
     if (quitting || !active()) return;
     e.preventDefault();
-    if (job.committing) { dialog.showMessageBox(win, { type: 'info', message: '正在写入安装结果，请稍等片刻。' }); return; }
-    dialog.showMessageBox(win, { type: 'question', message: '下载仍在进行，确定取消并退出？', detail: '已校验的下载内容会保留，下次安装同一版本时可复用。', buttons: ['继续下载', '取消并退出'], defaultId: 0, cancelId: 0 }).then(async r => { if (r.response === 1) { await job.cancel(); quitting = true; app.quit(); } });
+    if (closePending) return;
+    closePending = true;
+    const closingJob = job, running = runningJob;
+    if (job.committing || job.finishing) {
+      dialog.showMessageBox(win, { type: 'info', message: '正在写入安装结果或清理下载任务，请稍等片刻。' }).finally(() => { closePending = false; }); return;
+    }
+    dialog.showMessageBox(win, { type: 'question', message: '下载仍在进行，确定取消并退出？', detail: '已校验的下载内容会保留，下次安装同一版本时可复用。', buttons: ['继续下载', '取消并退出'], defaultId: 0, cancelId: 0 }).then(async r => {
+      if (r.response === 1 && job === closingJob) {
+        await closingJob.cancel();
+        await running;
+        quitting = true; app.quit();
+      }
+    }).finally(() => { closePending = false; });
   });
   await win.loadFile(uiFile);
 }).catch(e => { console.error(e); dialog.showErrorBox('启动失败', e.message); app.quit(); });

@@ -10,7 +10,7 @@ const { Network, parallel, officialUrl } = require('./network.cjs');
 const { Catalog } = require('./catalog.cjs');
 const { ensureJava } = require('./java.cjs');
 const { inspectRoot } = require('./directories.cjs');
-const { versionName, within, noSymlinks, exists, hashFile, validFile, writeJson, walk } = require('./files.cjs');
+const { versionName, within, noSymlinks, exists, hashFile, validFile, writeJson, walk, removeTemporaryFile } = require('./files.cjs');
 const WINDOWS = { name: 'windows', version: '10.0.19045', arch: 'x64' };
 function validateCombination(c, mc) {
   if (['forge', 'neoforge', 'fabric'].filter(k => c[k]).length > 1) throw new Error('Forge、NeoForge、Fabric 只能选择一个。');
@@ -48,7 +48,32 @@ class InstallJob extends EventEmitter {
   log(message) { this.logs.push(`${new Date().toLocaleTimeString('zh-CN', { hour12: false })}  ${message}`); if (this.logs.length > 500) this.logs.shift(); this.update({ logs: this.logs.slice(-100) }, true); }
   update(values, force = false) { Object.assign(this.state, values); if (force || Date.now() - this.lastEmit > 150) { this.lastEmit = Date.now(); this.emit('progress', { ...this.state }); } }
   phase(name, total = 0) { this.log(name); this.update({ phase: name, completed: 0, total, file: '' }, true); }
-  async cancel() { if (this.committing) return false; this.controller.abort(new Error('用户取消了下载。')); for (const p of this.children) p.kill(); if (this.task) await this.task.cancel(5000).catch(() => {}); return true; }
+  async cancel() { if (this.committing || this.finishing) return false; this.controller.abort(new Error('用户取消了下载。')); for (const p of this.children) p.kill(); if (this.task) await this.task.cancel(5000).catch(() => {}); return true; }
+  async finish(outcome, { lock, cleanStage = false } = {}) {
+    this.finishing = true;
+    this.update({ phase: '正在清理下载任务，请稍候', cancellable: false }, true);
+    const warnings = [...this.net.warnings];
+    const attempt = async (label, action) => {
+      try { await action(); }
+      catch (e) { const message = `${label}：${e.code || e.message}`; warnings.push(message); this.log(message); }
+    };
+    await attempt('关闭下载连接失败', () => this.net.close());
+    // Windows antivirus/indexers can briefly hold files after a download.
+    // Keep retries bounded, and expose persistent failures instead of hiding them.
+    const remove = target => fs.rm(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+    if (cleanStage) await attempt(`下载缓存暂未清理（${this.stage}）`, () => remove(this.stage));
+    if (lock) {
+      await attempt('关闭安装锁失败', () => lock.close());
+      await attempt(`安装锁暂未清理，请正常关闭本工具后重试（${this.lockPath}）`, () => removeTemporaryFile(this.lockPath));
+    }
+    if (outcome.status === 'success') this.log(outcome.name ? '安装完成。回到 PCL2 → 版本选择 → 刷新，即可选择新版本。' : '文件已保存。');
+    await attempt('保存任务日志失败', async () => {
+      await fs.mkdir(this.dataDir, { recursive: true });
+      await fs.writeFile(path.join(this.dataDir, 'last-install.log'), this.logs.join('\n'));
+    });
+    this.committing = false;
+    this.update({ ...outcome, cancellable: false, warning: warnings.length ? '部分收尾操作未完成：\n' + warnings.join('\n') : '' }, true);
+  }
   async taskRun(task) {
     this.controller.signal.throwIfAborted(); this.task = task;
     try { return await task.startAndWait({ onStart: t => { if (t.name === 'postProcess') this.log('正在运行组件安装处理器'); }, onUpdate: (t, size) => { this.net.bytes += Math.max(size, 0); this.update({ bytes: this.net.bytes, file: path.basename(t.to || t.name) }); } }); }
@@ -93,7 +118,7 @@ class InstallJob extends EventEmitter {
     });
   }
   async run(request) {
-    let lock;
+    let lock, outcome;
     try {
       this.root = (await inspectRoot(request.root)).path;
       const name = versionName(request.name), mc = versionName(request.minecraft), components = request.components || {};
@@ -103,6 +128,7 @@ class InstallJob extends EventEmitter {
       if (entries.some(x => x.toLowerCase() === name.toLowerCase())) throw new Error('同名版本已存在。这里只安装新版本，请换一个名称。');
       await fs.mkdir(path.join(this.root, '.pcl-download'), { recursive: true }); await noSymlinks(this.root, path.join(this.root, '.pcl-download'));
       const lockPath = path.join(this.root, '.pcl-download', 'install.lock');
+      this.lockPath = lockPath;
       try { lock = await fs.open(lockPath, 'wx'); await lock.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() })); }
       catch (e) {
         if (e.code !== 'EEXIST') throw e;
@@ -111,7 +137,6 @@ class InstallJob extends EventEmitter {
         if (alive) throw new Error('这个游戏目录有另一个安装任务正在运行，请等它结束。');
         await fs.rm(lockPath); lock = await fs.open(lockPath, 'wx'); await lock.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }));
       }
-      this.lockPath = lockPath;
       const key = crypto.createHash('sha256').update(JSON.stringify({ name, mc, components: Object.fromEntries(Object.entries(components).sort(([a], [b]) => a.localeCompare(b))), platform: this.platform })).digest('hex').slice(0, 20);
       this.stage = path.join(this.root, '.pcl-download', key); await noSymlinks(this.root, this.stage); await fs.mkdir(this.stage, { recursive: true });
       this.update({ name, root: this.root, output }, true);
@@ -219,21 +244,16 @@ class InstallJob extends EventEmitter {
       await fs.mkdir(path.dirname(output), { recursive: true });
       if (await exists(output)) throw new Error('提交时发现同名版本，已停止，未覆盖。');
       await fs.rename(finalDir, output);
-      this.log('安装完成。回到 PCL2 → 版本选择 → 刷新，即可选择新版本。');
-      this.update({ status: 'success', phase: '安装完成', output, completed: 1, total: 1 }, true);
-      await fs.rm(this.stage, { recursive: true, force: true }).catch(() => {});
+      outcome = { status: 'success', phase: '安装完成', name, output, completed: 1, total: 1 };
       return { output, name };
     } catch (e) {
-      this.log(e.message || String(e)); this.update({ status: this.controller.signal.aborted ? 'cancelled' : 'error', phase: this.controller.signal.aborted ? '下载已取消，可重新开始续传' : '安装未完成', error: e.message || String(e), cancellable: false }, true); throw e;
+      this.log(e.message || String(e)); outcome = { status: this.controller.signal.aborted ? 'cancelled' : 'error', phase: this.controller.signal.aborted ? '下载已取消，可重新开始续传' : '安装未完成', error: e.message || String(e) }; throw e;
     } finally {
-      this.committing = false;
-      if (lock) { await lock.close(); await fs.rm(this.lockPath, { force: true }).catch(() => {}); }
-      await fs.mkdir(this.dataDir, { recursive: true });
-      await fs.writeFile(path.join(this.dataDir, 'last-install.log'), this.logs.join('\n')).catch(() => {});
-      await this.net.close();
+      await this.finish(outcome, { lock, cleanStage: outcome.status === 'success' });
     }
   }
   async saveFile({ minecraft, kind, component, destination }) {
+    let outcome;
     try {
       const mc = versionName(minecraft); this.phase('准备另存为下载');
       let url, info = {}, filename, urls;
@@ -263,13 +283,9 @@ class InstallJob extends EventEmitter {
         const bat = path.join(destination, `启动服务端-${mc}.bat`);
         if (!await exists(bat)) await fs.writeFile(bat, `@echo off\r\ncd /d "%~dp0"\r\njava -Xms1G -Xmx2G -jar "${filename}" nogui\r\npause\r\n`, { flag: 'wx' });
       }
-      this.update({ status: 'success', phase: '文件已保存', output: dest }, true); return dest;
-    } catch (e) { this.log(e.message); this.update({ status: this.controller.signal.aborted ? 'cancelled' : 'error', phase: '下载未完成', error: e.message }, true); throw e; }
-    finally {
-      await fs.mkdir(this.dataDir, { recursive: true });
-      await fs.writeFile(path.join(this.dataDir, 'last-install.log'), this.logs.join('\n')).catch(() => {});
-      await this.net.close();
-    }
+      outcome = { status: 'success', phase: '文件已保存', output: dest }; return dest;
+    } catch (e) { this.log(e.message); outcome = { status: this.controller.signal.aborted ? 'cancelled' : 'error', phase: '下载未完成', error: e.message }; throw e; }
+    finally { await this.finish(outcome); }
   }
 }
 module.exports = { InstallJob, validateCombination, mergeVersion, flatten, WINDOWS };
