@@ -5,6 +5,22 @@ const fools = /^(2\.0|15w14a|1\.RV-Pre1|3D Shareware v1\.34|20w14infinite|22w13o
 function category(v) { return fools.test(v.id) ? 'fool' : v.type === 'release' ? 'release' : v.type === 'snapshot' ? 'snapshot' : 'old'; }
 function xmlVersions(xml) { return [...xml.matchAll(/<version>([^<>]+)<\/version>/g)].map(x => x[1]).filter(v => /^[a-zA-Z0-9_.+-]+$/.test(v)); }
 function descending(items) { return items.sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true })); }
+// Decode the Minecraft target from the Maven coordinate before comparing it.
+// https://neoforged.net/news/26.1release/ and https://neoforged.net/news/26.1snapshots/
+function neoForgeTarget(project, version) {
+  if (project === 'forge') return /^(1\.20\.1)-\d+\.\d+\.\d+$/.exec(version)?.[1];
+  const special = /^0\.(\d{2}w\d{2}[a-z]+)\.\d+(?:-beta)?$/.exec(version);
+  if (special) return special[1];
+
+  // Before 26.1 the leading "1." was omitted. A zero patch is implicit in both schemes.
+  const legacy = /^(20|21)\.(\d+)\.\d+(?:-beta)?$/.exec(version);
+  if (legacy) return `1.${legacy[1]}` + (legacy[2] === '0' ? '' : '.' + legacy[2]);
+
+  const modern = /^(\d+)\.(\d+)\.(\d+)\.\d+(?:-beta|-alpha(?:\.\d+)?\+((?:snapshot|pre|rc)-\d+))?$/.exec(version);
+  if (!modern || Number(modern[1]) < 26) return;
+  const [, year, drop, patch, preview] = modern;
+  return `${year}.${drop}` + (patch === '0' ? '' : '.' + patch) + (preview ? '-' + preview : '');
+}
 function curseFiles(html) {
   const files = new Map();
   // Parse embedded public page data as JSON; never evaluate page scripts.
@@ -46,12 +62,13 @@ class Catalog {
       result = descending(xmlVersions(xml).filter(v => v.startsWith(mc + '-')).map(v => ({ id: v, label: v.slice(mc.length + 1), mc, url: `https://maven.minecraftforge.net/net/minecraftforge/forge/${v}/forge-${v}-${mc.startsWith('1.4.') ? 'universal.zip' : 'installer.jar'}`, path: `net/minecraftforge/forge/${v}/forge-${v}-${mc.startsWith('1.4.') ? 'universal.zip' : 'installer.jar'}` })));
     } else if (kind === 'neoforge') {
       const project = mc === '1.20.1' ? 'forge' : 'neoforge';
-      const parts = mc.split('.');
-      const prefix = mc === '1.20.1' ? '1.20.1-' : parts[0] === '1' ? `${parts[1]}.${parts[2] || 0}.` : `${parts[0]}.${parts[1] || 0}.`;
-      if (parts[0] === '1' && Number(parts[1]) < 20) result = [];
+      if (mc.startsWith('1.') && Number(mc.split('.')[1]) < 20) result = [];
       else {
-        const xml = await this.net.text(`https://maven.neoforged.net/releases/net/neoforged/${project}/maven-metadata.xml`);
-        result = descending(xmlVersions(xml).filter(v => v.startsWith(prefix)).map(v => ({ id: v, label: v, project, mc, url: `https://maven.neoforged.net/releases/net/neoforged/${project}/${v}/${project}-${v}-installer.jar` })));
+        const base = `https://maven.neoforged.net/releases/net/neoforged/${project}`;
+        const xml = await this.net.text(`${base}/maven-metadata.xml`);
+        result = descending(xmlVersions(xml)
+          .filter(id => neoForgeTarget(project, id) === mc)
+          .map(id => ({ id, label: id, project, mc, url: `${base}/${id}/${project}-${id}-installer.jar` })));
       }
     } else if (kind === 'fabric') {
       const list = await this.net.json(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mc)}`);

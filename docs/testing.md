@@ -28,6 +28,22 @@
 
 ## 仍需验收及已知限制
 
+### 2026-12-12 NeoForge 版本筛选验证（未发布）
+
+- 在 CrossOver 中使用原版 `v0.1.0-preview.1` 和修复后的 Windows x64 包检查自动安装与手动下载。两个入口的结果一致。下表是当天读取的数量，后续发布会改变数量。
+
+| Minecraft | 原预览版 | 修复后 |
+|---|---:|---:|
+| `26.1` | 175 | 18 |
+| `26.1.2` | 175 | 128 |
+| `26.1-snapshot-1` | 0 | 4 |
+| `26.1.2-rc-1` | 175 | 0 |
+
+- 修复包另测 `26.1.1`、`26.1-snapshot-5`、`26.1-snapshot-10`、`26.1-pre-3`、`1.21` 和 `1.20.1`。没有匹配项时，手动下载按钮不可用。直接提交不匹配的组件也会被拒绝。
+- 按 NeoForge 的[正式版编号规则](https://neoforged.net/news/26.1release/)和[快照编号规则](https://neoforged.net/news/26.1snapshots/)解析版本。用 [Prism Launcher 元数据](https://meta.prismlauncher.org/v1/net.neoforged/index.json)独立核对当天 [NeoForge 主仓库](https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml)的 1,905 条记录，游戏版本全部吻合。程序运行时无需访问 Prism。
+- 在 Linux 隔离目录为 Windows 客户端完整安装 `26.1` + `26.1.0.19-beta` 和 `26.1-snapshot-1` + `26.1.0.0-alpha.4+snapshot-1`。核对安装器声明、实例启动参数、客户端、补丁文件、支持库和资源。另存为 6 个安装器并验证 SHA-1 和目标版本。
+- Linux 与 CrossOver 打包程序各通过 26 项测试，其中 5 项为新增回归测试。本次未做原生 Windows 或 PCL 启动验收。
+
 ### 2026-11-07 下载收尾修复验证（未发布）
 
 - Linux 与 CrossOver 内的 Windows Electron/Node 运行时均通过 21 项测试。新增测试覆盖完成提示时机、占用缓存提示、另存为临时文件残留、取消退出等待、任务互斥。
