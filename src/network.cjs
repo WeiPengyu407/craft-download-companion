@@ -3,6 +3,11 @@ const path = require('node:path');
 const { request, EnvHttpProxyAgent, interceptors } = require('undici');
 const { validFile, removeTemporaryFile } = require('./files.cjs');
 const MIRROR = 'https://bmclapi2.bangbang93.com';
+const ASSET_CONCURRENCY = 16;
+const CONNECTION_ERRORS = new Set([
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'EAI_AGAIN', 'ENOTFOUND',
+]);
 function officialUrl(value) {
   const u = new URL(value);
   if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('下载地址必须是 HTTP(S)，且不得含用户名和密码。');
@@ -39,8 +44,8 @@ function validateConfig(config) {
 class Network {
   constructor(config = {}, { signal, log = () => {}, progress = () => {}, proxy } = {}) {
     this.config = { mode: 'auto', mirror: MIRROR, ...config }; this.signal = signal; this.log = log; this.progress = progress;
-    this.dispatcher = new EnvHttpProxyAgent({ connections: 8, connect: { timeout: 15000 }, ...(proxy ? { httpsProxy: proxy, httpProxy: proxy } : {}) }).compose(interceptors.redirect({ maxRedirections: 5 }));
-    this.bytes = 0; this.warnings = [];
+    this.dispatcher = new EnvHttpProxyAgent({ connections: ASSET_CONCURRENCY, connect: { timeout: 15000 }, ...(proxy ? { httpsProxy: proxy, httpProxy: proxy } : {}) }).compose(interceptors.redirect({ maxRedirections: 5 }));
+    this.bytes = 0; this.warnings = []; this.assetMirrorUntil = 0;
   }
   urls(value) { return sourceUrls(value, this.config); }
   async response(url, { signal, headers = {} } = {}) {
@@ -82,8 +87,15 @@ class Network {
     if (!overwrite && await fs.stat(dest).catch(() => null)) throw new Error(`文件已存在且内容不同，不会覆盖：${dest}`);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     if (reuse && (info.sha1 || info.sha256 || info.md5) && await validFile(reuse, info)) { await fs.copyFile(reuse, dest); return; }
-    const part = dest + '.part', errors = [];
-    for (const url of urls || this.urls(value)) {
+    const part = dest + '.part', fileName = path.basename(dest), errors = [];
+    const sources = urls || this.urls(value);
+    const [primary, mirror] = sources;
+    const autoAsset = !urls && this.config.mode === 'auto' && info.sha1 && sources.length === 2
+      && primary.startsWith('https://resources.download.minecraft.net/');
+    const order = autoAsset && this.assetMirrorUntil > Date.now() ? [mirror, primary] : sources;
+    let connectionFailures = 0;
+    for (const url of order) {
+      const source = new URL(url).host;
       for (let attempt = 0; attempt < 2; attempt++) {
         this.signal?.throwIfAborted();
         try {
@@ -99,7 +111,7 @@ class Network {
             for await (const chunk of res.body) {
               this.signal?.throwIfAborted(); await file.writeFile(chunk); written += chunk.length; this.bytes += chunk.length;
               if (info.size > 0 && written > info.size) { res.body.destroy(); throw new Error('下载内容超出清单大小。'); }
-              this.progress({ bytes: this.bytes, file: path.basename(dest), source: new URL(url).host });
+              this.progress({ bytes: this.bytes, file: fileName, source });
             }
             await file.sync();
           } finally { await file.close(); }
@@ -107,15 +119,23 @@ class Network {
           if (validate) try { await validate(part); } catch (e) { await fs.rm(part, { force: true }); throw new Error('下载内容格式不正确：' + e.message); }
           if (overwrite) await fs.rename(part, dest);
           else { await fs.copyFile(part, dest, require('node:fs').constants.COPYFILE_EXCL); await this.cleanPart(part); }
+          // Only promote a working mirror after both official attempts failed to connect.
+          // One missing or corrupt object says nothing about the rest of the CDN.
+          if (autoAsset && url === primary) this.assetMirrorUntil = 0;
+          if (autoAsset && url === mirror && connectionFailures === 2 && this.assetMirrorUntil <= Date.now()) {
+            this.assetMirrorUntil = Date.now() + 30000;
+            this.log('官方资源服务器连接失败，接下来 30 秒优先使用已通过校验的镜像。');
+          }
           return;
         } catch (e) {
           if (this.signal?.aborted) throw e;
           if (['ENOSPC', 'EACCES', 'EPERM', 'EEXIST'].includes(e.code)) throw e;
-          errors.push(`${new URL(url).host}: ${e.message}`); this.log(`下载重试 ${path.basename(dest)}：${errors.at(-1)}`);
+          if (url === primary && CONNECTION_ERRORS.has(e.code)) connectionFailures++;
+          errors.push(`${source}: ${e.message}`); this.log(`下载重试 ${fileName}：${errors.at(-1)}`);
         }
       }
     }
-    throw new Error(`下载失败：${path.basename(dest)}\n${errors.join('\n')}`);
+    throw new Error(`下载失败：${fileName}\n${errors.join('\n')}`);
   }
   async close() { await this.dispatcher.close(); }
 }
@@ -126,4 +146,4 @@ async function parallel(items, fn, concurrency = 8) {
   }));
   if (failure) throw failure;
 }
-module.exports = { Network, MIRROR, officialUrl, mirrorUrl, sourceUrls, validateConfig, parallel };
+module.exports = { Network, MIRROR, ASSET_CONCURRENCY, officialUrl, mirrorUrl, sourceUrls, validateConfig, parallel };

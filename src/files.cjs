@@ -15,12 +15,14 @@ function within(root, relative) {
 async function noSymlinks(root, dest) {
   const base = path.resolve(root), end = path.resolve(dest);
   if (end !== base && !end.startsWith(base + path.sep)) throw new Error('目标不在允许的目录中。');
-  let p = base;
+  let p = base, stat;
   for (const part of ['', ...path.relative(base, end).split(path.sep)]) {
     if (part) p = path.join(p, part);
-    const s = await fs.lstat(p).catch(e => { if (e.code !== 'ENOENT') throw e; });
-    if (s?.isSymbolicLink()) throw new Error(`为避免写错位置，不能写入链接或联接目录：${p}`);
+    stat = await fs.lstat(p).catch(e => { if (e.code !== 'ENOENT') throw e; });
+    if (!stat) return; // Descendants of a missing directory cannot exist yet.
+    if (stat.isSymbolicLink()) throw new Error(`为避免写错位置，不能写入链接或联接目录：${p}`);
   }
+  return stat;
 }
 async function exists(p) { return fs.stat(p).then(() => true, () => false); }
 async function removeTemporaryFile(p) {

@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const xmcl = require('@xmcl/installer');
 const { Version } = require('@xmcl/core');
 const { open, readAllEntries } = require('@xmcl/unzip');
-const { Network, parallel, officialUrl } = require('./network.cjs');
+const { Network, parallel, ASSET_CONCURRENCY } = require('./network.cjs');
 const { Catalog } = require('./catalog.cjs');
 const { ensureJava } = require('./java.cjs');
 const { inspectRoot } = require('./directories.cjs');
@@ -38,6 +38,12 @@ async function flatten(stage, id, seen = new Set()) {
   return mergeVersion(await flatten(stage, json.inheritsFrom, seen), json);
 }
 async function checkArchive(p) { const zip = await open(p, { autoClose: false }); try { await readAllEntries(zip); } finally { zip.close(); } }
+async function copyLegacyAsset(stage, src, relative) {
+  const target = within(stage, relative);
+  if (await noSymlinks(stage, target)) return;
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.copyFile(src, target, require('node:fs').constants.COPYFILE_EXCL);
+}
 class InstallJob extends EventEmitter {
   constructor({ dataDir, config = {}, platform = WINDOWS, javaPath, proxy } = {}) {
     super(); this.dataDir = dataDir; this.platform = platform; this.javaPath = javaPath;
@@ -102,20 +108,45 @@ class InstallJob extends EventEmitter {
     return resolved;
   }
   async assets(version) {
-    if (!version.assetIndex) { this.log('此版本没有资源索引。'); return; }
+    const shared = new Map();
+    if (!version.assetIndex) { this.log('此版本没有资源索引。'); return shared; }
     versionName(version.assetIndex.id);
     const indexPath = await this.download(version.assetIndex.url, `assets/indexes/${version.assetIndex.id}.json`, version.assetIndex);
     const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
     if (!index.objects || typeof index.objects !== 'object') throw new Error('资源索引格式不正确。');
-    const entries = Object.entries(index.objects); this.phase('下载并校验游戏资源', entries.length); let done = 0;
-    await parallel(entries, async ([name, info]) => {
-      if (!/^[a-f0-9]{40}$/.test(info.hash)) throw new Error('资源清单含错误的校验值。');
-      const rel = `assets/objects/${info.hash.slice(0, 2)}/${info.hash}`;
-      const dest = await this.download(`https://resources.download.minecraft.net/${info.hash.slice(0, 2)}/${info.hash}`, rel, { sha1: info.hash, size: info.size });
-      if (index.virtual) { const virtual = within(this.stage, `assets/virtual/${version.assetIndex.id}/${name}`); await fs.mkdir(path.dirname(virtual), { recursive: true }); if (!await exists(virtual)) await fs.copyFile(dest, virtual); }
-      if (index.map_to_resources) { const resource = within(this.stage, `instance-resources/${name}`); await fs.mkdir(path.dirname(resource), { recursive: true }); if (!await exists(resource)) await fs.copyFile(dest, resource); }
-      this.update({ completed: ++done });
-    });
+
+    // Several logical names may point at the same object and hence the same .part file.
+    const entries = Object.entries(index.objects), objects = new Map();
+    for (const [name, info] of entries) {
+      if (typeof info?.hash !== 'string' || !/^[a-f0-9]{40}$/.test(info.hash)) throw new Error('资源清单含错误的校验值。');
+      const group = objects.get(info.hash);
+      if (group) {
+        if (group.size !== info.size) throw new Error('资源清单中同一文件的大小不一致。');
+        group.names.push(name);
+      } else objects.set(info.hash, { hash: info.hash, size: info.size, names: [name] });
+    }
+    const legacy = index.virtual || index.map_to_resources;
+    this.phase('下载并校验游戏资源', entries.length);
+    let done = 0;
+    await parallel([...objects.values()], async ({ hash, size, names }) => {
+      this.controller.signal.throwIfAborted();
+      const key = hash.slice(0, 2) + '/' + hash, rel = 'assets/objects/' + key;
+      const info = { sha1: hash, size };
+      if (!legacy && await exists(path.join(this.root, rel))) {
+        // Nothing consumes these objects until commit. Verify them in place during preflight.
+        shared.set(path.join(this.stage, rel), info);
+      } else {
+        const dest = await this.download('https://resources.download.minecraft.net/' + key, rel, info, legacy ? {} : { reuse: undefined });
+        if (legacy) for (const name of names) {
+          this.controller.signal.throwIfAborted();
+          if (index.virtual) await copyLegacyAsset(this.stage, dest, `assets/virtual/${version.assetIndex.id}/${name}`);
+          if (index.map_to_resources) await copyLegacyAsset(this.stage, dest, `instance-resources/${name}`);
+        }
+      }
+      done += names.length;
+      this.update({ completed: done });
+    }, ASSET_CONCURRENCY);
+    return shared;
   }
   async run(request) {
     let lock, outcome;
@@ -146,10 +177,14 @@ class InstallJob extends EventEmitter {
       const base = JSON.parse(await fs.readFile(jsonPath, 'utf8'));
       if (base.id !== mc || !base.downloads?.client?.url) throw new Error('版本清单没有匹配的游戏本体下载信息。');
       const selected = {};
-      for (const [kind, id] of Object.entries(components)) if (id) selected[kind] = await this.catalog.chosen(kind, mc, id);
+      await parallel(Object.entries(components), async ([kind, id]) => {
+        if (id) selected[kind] = await this.catalog.chosen(kind, mc, id);
+      });
       this.phase('下载 Minecraft 本体');
-      await this.download(base.downloads.client.url, `versions/${mc}/${mc}.jar`, base.downloads.client);
-      if (base.logging?.client?.file) { const f = base.logging.client.file; await this.download(f.url, 'assets/log_configs/' + versionName(f.id), f); }
+      const clientFiles = [[base.downloads.client, `versions/${mc}/${mc}.jar`]];
+      const logging = base.logging?.client?.file;
+      if (logging) clientFiles.push([logging, 'assets/log_configs/' + versionName(logging.id)]);
+      await parallel(clientFiles, ([info, rel]) => this.download(info.url, rel, info));
       let id = mc;
       let java;
       const forgeNeedsJava = selected.forge && !(mc.startsWith('1.') && Number(mc.split('.')[1]) <= 12);
@@ -205,14 +240,14 @@ class InstallJob extends EventEmitter {
         await this.net.download(f.url, dest, { sha1: f.hashes?.sha1, size: f.size }, { validate: checkArchive });
       }
       this.controller.signal.throwIfAborted();
-      await this.libraries(id); await this.assets(base);
+      const resolved = await this.libraries(id);
+      const sharedAssets = await this.assets(base);
       this.phase('生成 PCL2 可识别的独立版本');
       const finalJson = await flatten(this.stage, id); finalJson.id = name; finalJson.clientVersion = mc;
       delete finalJson.jar; delete finalJson.inheritsFrom;
       const finalDir = path.join(this.stage, 'ready-version'); await fs.mkdir(finalDir, { recursive: true });
       await writeJson(path.join(finalDir, name + '.json'), finalJson);
       // Legacy Forge rewrites its own version JAR. Keep that result instead of the vanilla base JAR.
-      const resolved = await Version.parse(this.stage, id, this.platform);
       const gameJar = path.join(this.stage, 'versions', resolved.minecraftVersion || mc, (resolved.minecraftVersion || mc) + '.jar');
       const idJar = path.join(this.stage, 'versions', id, id + '.jar');
       await fs.copyFile(await exists(idJar) ? idJar : await exists(gameJar) ? gameJar : path.join(this.stage, 'versions', mc, mc + '.jar'), path.join(finalDir, name + '.jar'));
@@ -221,26 +256,32 @@ class InstallJob extends EventEmitter {
       await fs.mkdir(path.join(finalDir, 'PCL'), { recursive: true });
       await fs.writeFile(path.join(finalDir, 'PCL', 'Setup.ini'), 'VersionArgumentIndie:1\r\nVersionArgumentIndieV2:True\r\n');
       this.phase('核对文件并提交安装'); this.controller.signal.throwIfAborted();
-      const files = [...await walk(path.join(this.stage, 'assets')), ...await walk(path.join(this.stage, 'libraries'))].filter(p => !p.endsWith('.part'));
+      const staged = [...await walk(path.join(this.stage, 'assets')), ...await walk(path.join(this.stage, 'libraries'))];
+      // A resumed job can have a staged file for an object that is now shared.
+      const files = [...new Set([...staged.filter(p => !p.endsWith('.part')), ...sharedAssets.keys()])];
       const copies = [];
       this.update({ total: files.length, completed: 0 }, true);
       let checked = 0;
-      for (const src of files) {
+      await parallel(files, async src => {
         this.controller.signal.throwIfAborted();
-        const relative = path.relative(this.stage, src), dest = path.join(this.root, relative); await noSymlinks(this.root, dest);
-        if (await exists(dest)) { if (await hashFile(dest) !== await hashFile(src)) throw new Error(`共享文件与现有内容不同，为保护已有游戏已停止安装：${relative}`); }
-        else copies.push([src, dest]);
+        const relative = path.relative(this.stage, src), dest = path.join(this.root, relative);
+        const current = await noSymlinks(this.root, dest);
+        const expected = sharedAssets.get(src);
+        if (expected || current) {
+          const matches = expected ? await validFile(dest, expected) : await hashFile(dest) === await hashFile(src);
+          if (!matches) throw new Error(`共享文件与现有内容不同，为保护已有游戏已停止安装：${relative}`);
+        } else copies.push([src, dest]);
         this.update({ completed: ++checked, file: path.basename(src) });
-      }
+      });
       this.controller.signal.throwIfAborted();
       this.committing = true; this.update({ phase: '写入游戏目录，请稍候', cancellable: false, total: copies.length, completed: 0 }, true);
       let done = 0;
-      for (const [src, dest] of copies) {
+      await parallel(copies, async ([src, dest]) => {
         await fs.mkdir(path.dirname(dest), { recursive: true });
         try { await fs.copyFile(src, dest, require('node:fs').constants.COPYFILE_EXCL); }
         catch (e) { if (e.code !== 'EEXIST' || await hashFile(dest) !== await hashFile(src)) throw e; }
         this.update({ completed: ++done });
-      }
+      }, 4);
       await fs.mkdir(path.dirname(output), { recursive: true });
       if (await exists(output)) throw new Error('提交时发现同名版本，已停止，未覆盖。');
       await fs.rename(finalDir, output);
