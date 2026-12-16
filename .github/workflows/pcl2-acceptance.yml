@@ -30,3 +30,5 @@ jobs:
       - name: Check desktop, graphics and launcher accessibility without accepting prompts
         shell: powershell
         run: ./acceptance/preflight.ps1
+      - name: Exercise Java 17 and the installed LWJGL stack without starting Minecraft
+        run: python -u acceptance/graphics.py
