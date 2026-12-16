@@ -9,7 +9,7 @@
   ![Platform: Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-1679ce)
   ![Status: Preview](https://img.shields.io/badge/状态-预览版-orange)
 
-  **[下载预览版](https://github.com/WeiPengyu407/craft-download-companion/releases)** · **[使用指南](docs/usage.md)** · **[反馈问题](https://github.com/WeiPengyu407/craft-download-companion/issues/new/choose)** · **[参与开发](CONTRIBUTING.md)**
+  **[下载预览版 2](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2)** · **[使用指南](docs/usage.md)** · **[反馈问题](https://github.com/WeiPengyu407/craft-download-companion/issues/new/choose)** · **[参与开发](CONTRIBUTING.md)**
 </div>
 
 ---
@@ -19,7 +19,7 @@
 **本项目独立开发，不是 PCL 官方产品。** 它不修改 PCL 程序，不接管账号和游戏启动，也不捆绑 Minecraft 游戏文件。
 
 > [!IMPORTANT]
-> 本页介绍 **0.1.0 预览版 2** 的改动，面向 Windows 10/11 x64。请在 [Releases](https://github.com/WeiPengyu407/craft-download-companion/releases) 中认准 `v0.1.0-preview.2`。如果列表中还没有该标签，说明提速版尚未公开下载。
+> [**0.1.0 预览版 2**](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) 已于 2026 年 12 月 16 日发布，适用于 Windows 10/11 x64。下载时请认准 `v0.1.0-preview.2`。
 >
 > **原生 Windows 下通过 PCL2 刷新识别新实例并进入游戏的完整流程仍待验收。** 安装前请核对游戏根目录。详见[测试记录](docs/testing.md)。
 
@@ -30,9 +30,10 @@
 ## 预览版 2 更新了什么
 
 - **减少重复下载和复制。** 多个资源名指向同一份内容时只下载一次，资源下载并发上限从 8 提高到 16。已有的普通资源直接在原处校验，旧版游戏仍按名称生成所需文件。
-- **更快切换镜像。** 自动模式下，同一资源连续两次连接官方服务器失败，且镜像文件通过校验后，当前任务会优先使用镜像，最长 30 秒。仅官方模式保持不变。
+- **更快切换镜像。** 自动模式下，同一资源连续两次连接官方服务器失败，且镜像文件通过校验后，当前任务会优先使用镜像，最长 30 秒。官方源恢复并通过校验后，先前发出的镜像请求即使较晚完成，也不会把下载切回镜像。仅官方模式保持不变。
 - **修正 NeoForge 列表。** 自动安装和手动下载均按完整的 Minecraft 版本匹配，区分正式版、补丁版和各次快照。没有匹配项时显示“无对应版本”。
-- **等任务收尾后再显示结果。** 取消并退出也会等待清理。临时文件被持续占用时显示路径和原因，方便处理。
+- **修复断点续传。** 服务器返回错误的续传位置（HTTP 206）或拒绝请求的范围（HTTP 416）时，下次重试会从头下载该文件，并照常校验。
+- **修复清理时卡住的问题。** 如果无法打开临时文件，程序会关闭未读取的响应、报告错误并释放安装锁。取消并退出也会等待收尾，临时文件被持续占用时会提示路径和原因。
 
 ### 安装耗时对比
 
@@ -63,7 +64,7 @@
 
 ### 1. 下载 Windows 包
 
-打开 [Releases](https://github.com/WeiPengyu407/craft-download-companion/releases)，在 `v0.1.0-preview.2` 的附件中下载 `CraftDownload-0.1.0-win-x64.zip` 和 `SHA256SUMS.txt`。两个预览版的文件名相同，请使用同一发布页的程序包和校验清单。
+在 [预览版 2 发布页](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) 下载 [`CraftDownload-0.1.0-win-x64.zip`](https://github.com/WeiPengyu407/craft-download-companion/releases/download/v0.1.0-preview.2/CraftDownload-0.1.0-win-x64.zip) 和 [`SHA256SUMS.txt`](https://github.com/WeiPengyu407/craft-download-companion/releases/download/v0.1.0-preview.2/SHA256SUMS.txt)。两个预览版的文件名相同，请使用同一发布页的程序包和校验清单。
 
 可在下载目录打开 PowerShell，执行 `Get-FileHash .\CraftDownload-0.1.0-win-x64.zip -Algorithm SHA256`，将结果与清单中 Windows 包对应的值逐位比较。若不一致，请勿运行。
 
@@ -101,7 +102,7 @@
 
 ## 当前验证到了哪一步
 
-[提速提交 `071213f` 的 CI](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49432616688) 在 Windows 和 Ubuntu 上各通过同一套 **36 项自动化测试**，Windows x64 构建与 ZIP 检查也已通过。测试覆盖资源去重、共享文件冲突、来源回退、NeoForge 匹配、取消和退出清理等行为。
+[预览版 2 发布提交 `9f3f018` 的 CI](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 在 Windows 和 Ubuntu 上各通过 **41 项自动化测试**，Windows x64 打包和 ZIP 检查通过。新增的 5 项回归测试覆盖临时文件打开失败、镜像响应晚到和异常续传。
 
 2026 年 12 月 14 日的隔离安装验证覆盖 Windows 目标的 Minecraft 1.20.1 原版、同目录第二个原版实例，以及 Fabric Loader 0.20.1 + Fabric API 0.92.13。两套目录中的资源索引、资源文件和客户端 JAR 均通过复核。此前的 Windows EXE 和 Java 安装器测试在 CrossOver 中完成。
 

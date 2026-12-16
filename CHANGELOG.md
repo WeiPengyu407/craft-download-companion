@@ -1,14 +1,20 @@
 # 更新记录
 
-## 0.1.0-preview.2
+## [0.1.0-preview.2](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) — 2026-12-16
 
-本次更新沿用应用版本号 `0.1.0`。可下载的版本以 [Releases](https://github.com/WeiPengyu407/craft-download-companion/releases) 为准，提速版对应标签 `v0.1.0-preview.2`。
+应用版本号沿用 `0.1.0`。两个预览版的文件名相同，请认准发布标签 `v0.1.0-preview.2`。
 
 ### 资源下载与复用
 
 - 相同哈希的资源只下载一次，旧版游戏仍会生成每个资源名对应的文件。资源下载并发上限从 8 调到 16。
 - 新装版本时直接校验游戏目录里已有的普通资源，省去暂存副本。并行核对共享文件，全部通过后再分批写入，保留同名保护。
 - 自动模式下，同一资源连续两次连接官方服务器失败且镜像文件通过校验时，当前任务优先使用镜像，最长 30 秒，减少其他资源反复等待超时的情况。
+
+### [下载异常修复](https://github.com/WeiPengyu407/craft-download-companion/pull/1)
+
+- 打不开 `.part` 文件时，关闭未读取的响应，避免任务卡在清理阶段。错误会写入日志，安装锁会释放。
+- 官方源恢复后，先前发出的镜像请求即使较晚完成，也不会重新启用镜像优先。
+- 服务器返回的续传位置与请求不符（HTTP 206），或拒绝续传范围（HTTP 416）时，下次重试改为从头下载该文件并校验。
 
 ### NeoForge 版本筛选
 
@@ -23,7 +29,7 @@
 
 ### 验证范围
 
-[Windows 与 Ubuntu](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49432616688) 各通过 36 项自动化测试，Windows x64 打包与 ZIP 检查通过。[本地 HTTP 基准](docs/testing.md)中，首次安装和已有全部资源时新增实例的耗时中位数分别减少 46.3% 和 74.0%。公网表现因环境而异。原生 Windows 下通过 PCL2 识别新实例并进入游戏的流程仍待验收。
+[Windows 与 Ubuntu](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 各通过 41 项自动化测试，Windows x64 打包与 ZIP 检查通过。[本地 HTTP 基准](docs/testing.md)中，首次安装和已有全部资源时新增实例的耗时中位数分别减少 46.3% 和 74.0%。公网表现因环境而异。原生 Windows 下通过 PCL2 识别新实例并进入游戏的流程仍待验收。
 
 ## 0.1.0-preview.1 — 2026-10-31
 

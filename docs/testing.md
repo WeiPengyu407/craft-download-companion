@@ -4,6 +4,21 @@
 
 ## 预览版 2
 
+### 2026-12-16 预览版 2 发布验证
+
+[预览版 2](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) 对应提交 [`9f3f018`](https://github.com/WeiPengyu407/craft-download-companion/commit/9f3f01835413f263dd9b27fee15e5c950b741d74)。[CI #6](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 在 Windows Server 2025 和 Ubuntu 26.04 上各运行同一套 41 项自动化测试，全部通过，无跳过或取消。Windows x64 构建、归档检查与[预发布流程](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49757556475)均通过。原生 Windows 下通过 PCL2 启动游戏的流程仍待验收。
+
+[新增 5 项回归测试](https://github.com/WeiPengyu407/craft-download-companion/blob/9f3f01835413f263dd9b27fee15e5c950b741d74/test/network-regression.test.cjs) 在本地 HTTP 服务或模拟响应下覆盖以下情形。
+
+| 情形 | 验证结果 |
+| --- | --- |
+| 临时文件打开失败 | 关闭响应并报告错误，日志保留原因，释放安装锁，不生成新实例。 |
+| 镜像请求在官方源恢复后才完成 | 后续资源继续优先请求官方源。 |
+| HTTP 206 的续传起点不匹配 | 丢弃错误响应，后续从头下载，不触发未捕获的流错误。 |
+| HTTP 416 且未知目标大小（2 项） | 临时文件过长或恰好完整时，重试均不再发送无效的续传范围。 |
+
+下方 36 项为提速阶段的历史结果。性能对比使用 `a7929c6` 与 `071213f`，发布时的 CI 未重新运行这组基准。
+
 ### 2026-12-15 自动化测试与打包
 
 [CI #3](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49432616688) 对 `071213f` 运行同一套自动化测试，Windows Server 2025 和 Ubuntu 各通过 36 项，均无失败、跳过或取消。Windows x64 构建、两个 ZIP 的完整性检查和产物上传成功。本轮 CI 未运行 PCL2。
