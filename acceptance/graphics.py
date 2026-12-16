@@ -18,12 +18,14 @@ def probe():
         ref = lib['downloads']['artifact']
         path = root/'libraries'/ref['path']
         verify_file(path,ref)
-        cp.append(str(path))
+        # JDK 17's Windows launcher may lose non-ANSI characters on an en-US runner.
+        cp.append(str(path.relative_to(root)))
     require(len(cp)==7, 'Expected three LWJGL jar and native pairs')
     print('Verified GLFW probe inputs:', [Path(x).name for x in cp[1:]])
+    os.chdir(root)
     jdk = Path(os.environ['JAVA_HOME_17_X64'])
     args = ['-cp',os.pathsep.join(cp)]
-    subprocess.run([jdk/'bin/javac.exe',*args,'-d',dest,Path(__file__).with_name('GraphicsProbe.java')],check=True,timeout=60)
+    subprocess.run([jdk/'bin/javac.exe',*args,'-d',dest,Path(__file__).resolve().with_name('GraphicsProbe.java')],check=True,timeout=60)
     command = [jdk/'bin/java.exe',*args,'GraphicsProbe']
     code = subprocess.run(command,timeout=50).returncode
     if not code:
