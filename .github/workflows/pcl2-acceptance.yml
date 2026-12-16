@@ -37,7 +37,7 @@ jobs:
           node acceptance/install.cjs second
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -u acceptance/windows.py second
-      - name: Reopen PCL2 and verify both entries after rescan
+      - name: Use PCL2 --test to open the instance list and verify both names
         if: ${{ !cancelled() && steps.reuse.outcome == 'success' }}
         run: python -u acceptance/windows.py rescan
       - name: Record the limits of the run

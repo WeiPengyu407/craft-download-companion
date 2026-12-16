@@ -107,12 +107,20 @@ def scan(second):
     cache=root/'PCL.ini'
     before=read_text(cache)
     require(expected[-1] not in before,'Stale selection data')
-    proc=subprocess.Popen([str(pcl/'PCL2.exe')],cwd=pcl,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    # A normal startup can reuse Version without reopening the instance list.
+    # Official --test invokes BtnVersion_Click (PageLaunchLeft.xaml.vb).
+    # Do not alter PCL.ini, the selected version, or any first-run prompts.
+    args=[str(pcl/'PCL2.exe')]
+    if second:
+        require('Version:'+names[0] in before, 'Saved selection not present')
+        print('Before opening the instance list:', [s for s in before.splitlines() if s.startswith(('CardValue','Version:'))])
+        args.append('--test')
+    proc=subprocess.Popen(args,cwd=pcl,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         selected=False
         listed=False
         fields={}
-        for _ in range(90):
+        for _ in range(45):
             time.sleep(1)
             ini=read_text(cache)
             fields={k:v for k,sep,v in (l.partition(':') for l in ini.splitlines()) if sep}
@@ -120,6 +128,9 @@ def scan(second):
             selected=fields.get('Version') in expected
             listed=all(name in cards for name in expected)
             if (listed and selected) or proc.poll() is not None: break
+        if second and proc.poll() is None:
+            try: proc.wait(timeout=6)
+            except subprocess.TimeoutExpired: pass
         time.sleep(2)
         print('PCL exit code (None means still running):',proc.poll())
         print('PCL cache fields:',{k:v[:160] for k,v in fields.items() if re.fullmatch(r'Card(Value|Key|Count)\d*|Version|InstanceCache',k)})
@@ -129,10 +140,14 @@ def scan(second):
         for log in sorted((pcl/'PCL').glob('Log*.txt'))[:2]:
             lines=read_text(log).splitlines()
             print(log.name,'line count',len(lines))
-            for l in [x for x in lines if any(t in x for t in ('CDC-preview2','Minecraft 版本','协议授权','[Error]','[Fatal]','Minecraft 文件夹','版本列表','用户协议'))][-18:]:
+            for l in [x for x in lines if any(t in x for t in ('CDC-preview2','Minecraft 版本','协议授权','[Error]','[Fatal]','Minecraft 文件夹','版本列表','用户协议','版本选择','InstanceSelect','PageSelect','切换页面'))][-18:]:
                 if not re.search(r'token|password|account|oauth|Authorization|https?://',l,re.I):print(l[:240])
         report('PCL enumerated: '+str([n for n in expected if n in cards])+', selected: '+str(fields.get('Version') if selected else None))
         require(listed and selected,'PCL recognition not demonstrated')
+        if second:
+            report('Both instance names found in PCL-generated card list after opening the version page, previous selection: '+fields.get('Version',''))
+        else:
+            report('PCL startup: first selection confirmed from a fresh cache')
     finally:
         if proc.poll() is None: proc.terminate()
         try:proc.wait(timeout=10)
