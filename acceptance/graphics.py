@@ -38,7 +38,7 @@ def probe():
     require(digest(archive)=='e4d6da116961fc5ab94c0b94ec3717a2f1c6fb93571d39f7544a20bb56c13c53','Mesa release digest mismatch')
     out = tmp/'mesa'
     subprocess.run(['7z.exe','x','-y','-o'+str(out),str(archive),'x64/*.dll'],check=True,timeout=60)
-    local = root/'runtime/jdk-17'
+    local = tmp/'jdk-17'
     shutil.copytree(jdk,local)
     for name in ['opengl32.dll','libgallium_wgl.dll','libglapi.dll']:
         src = out/'x64'/name
