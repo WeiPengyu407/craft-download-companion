@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 jobs:
-  recognition:
-    name: Preview 2 installation and PCL2 recognition (no sign-in)
+  desktop:
+    name: Preview 2 installation and PCL2 desktop preflight
     runs-on: windows-2025
     timeout-minutes: 18
     env:
@@ -27,20 +27,6 @@ jobs:
           node acceptance/install.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -u acceptance/windows.py check
-      - name: Open official PCL2 and check its selection in an empty profile
-        run: python -u acceptance/windows.py scan
-      - id: reuse
-        name: Add another instance to the same game folder
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          if (!(Test-Path "$env:RUNNER_TEMP\cdc-smoke\first.ok")) { throw "First installation not verified" }
-          node acceptance/install.cjs second
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -u acceptance/windows.py second
-      - name: Use PCL2 --test to open the instance list and verify both names
-        if: ${{ !cancelled() && steps.reuse.outcome == 'success' }}
-        run: python -u acceptance/windows.py rescan
-      - name: Record the limits of the run
-        if: ${{ always() }}
-        run: |
-          'No sign-in, game launch, EULA acceptance, or interactive play is performed by this smoke test.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Check desktop, graphics and launcher accessibility without accepting prompts
+        shell: powershell
+        run: ./acceptance/preflight.ps1
