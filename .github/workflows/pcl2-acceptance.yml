@@ -1,0 +1,46 @@
+name: PCL2 native Windows smoke test
+on:
+  push:
+    branches: [test/pcl2-preview2-windows]
+permissions:
+  contents: read
+jobs:
+  recognition:
+    name: Preview 2 installation and PCL2 recognition (no sign-in)
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Verify and unpack the published build and pinned official launcher
+        run: python -u acceptance/windows.py prepare
+      - id: install
+        name: Install vanilla Minecraft 1.20.1 using the released Windows app and verify files
+        run: |
+          node acceptance/install.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -u acceptance/windows.py check
+      - name: Open official PCL2 and check its selection in an empty profile
+        run: python -u acceptance/windows.py scan
+      - id: reuse
+        name: Add another instance to the same game folder
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          if (!(Test-Path "$env:RUNNER_TEMP\cdc-smoke\first.ok")) { throw "First installation not verified" }
+          node acceptance/install.cjs second
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -u acceptance/windows.py second
+      - name: Reopen PCL2 and verify both entries after rescan
+        if: ${{ !cancelled() && steps.reuse.outcome == 'success' }}
+        run: python -u acceptance/windows.py rescan
+      - name: Record the limits of the run
+        if: ${{ always() }}
+        run: |
+          'No sign-in, game launch, EULA acceptance, or interactive play is performed by this smoke test.' >> $env:GITHUB_STEP_SUMMARY
