@@ -1,0 +1,88 @@
+name: Publish v0.1.0-preview.2
+on:
+  push:
+    branches: ['release/preview-2-9f3f018']
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: publish-preview-2
+
+jobs:
+  release:
+    if: github.repository == 'WeiPengyu407/craft-download-companion' && github.ref == 'refs/heads/release/preview-2-9f3f018'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: WeiPengyu407/craft-download-companion
+      GH_TOKEN: ${{ github.token }}
+      TAG: v0.1.0-preview.2
+      TARGET: 9f3f01835413f263dd9b27fee15e5c950b741d74
+    steps:
+      - name: Check target and load the exact tested CI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq '.sha')" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/actions/runs/49756471445" --jq '[.head_sha,.conclusion,.event,.head_branch] | join(" ")')" = "$TARGET success push main"
+          gh run download 49756471445 --repo "$GH_REPO" --name craft-download-windows-x64 --dir files
+          cd files
+          echo '9e4ff0efc68152a032bd223d2313b109a576ae08a2f1bbf69f7a4623b760353f  SHA256SUMS.txt' | sha256sum -c -
+          sha256sum --strict -c SHA256SUMS.txt
+          test "$(unzip -z CraftDownload-0.1.0-source.zip | tail -1)" = "$TARGET"
+          unzip -p CraftDownload-0.1.0-win-x64.zip CraftDownload/BUILD_INFO.json | jq -e --arg sha "$TARGET" '.sourceCommit == $sha and .sourceDirty == false and .target == "win32-x64"'
+      - name: Publish verified archives as a prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')" = 0
+          cat > notes.md <<'NOTES'
+          **方块补全 0.1.0 预览版 2** 改进了资源下载和复用，修复了 NeoForge 版本筛选和下载任务收尾的问题。如果你常在同一个游戏目录里安装多个版本，这次更新可以减少重复复制和校验。
+
+          > 适用于 Windows 10/11 x64。请下载本页的 **[CraftDownload-0.1.0-win-x64.zip](https://github.com/WeiPengyu407/craft-download-companion/releases/download/v0.1.0-preview.2/CraftDownload-0.1.0-win-x64.zip)**（约 153 MiB）。两个预览版的文件名相同，请认准标签 **`v0.1.0-preview.2`**。
+
+          ## 这次改了什么
+
+          - **相同内容只下载一次。** 多个资源名指向同一份文件时，旧版游戏需要的文件名仍会保留。资源下载并发上限从 8 提高到 16。
+          - **新增实例时直接校验已有资源。** 同一目录中已有的普通资源无需再复制到暂存区。共享文件并行检查，发现冲突会停止安装，避免覆盖。
+          - **官方连接失败时更快切换镜像。** 自动模式下，同一资源连续两次连接官方服务器失败，且镜像文件通过校验后，当前任务会优先使用镜像，最长 30 秒。官方源恢复后，较早发出的镜像请求即使晚到，也不会再次切换到镜像。仅官方模式不变。
+          - **NeoForge 列表按游戏版本精确筛选。** 自动安装和手动下载都能区分 `26.1`、`26.1.2` 和各次快照。没有匹配项时显示“无对应版本”。
+          - **取消并退出时，程序会等待任务收尾。** 程序先关闭连接、清理缓存、释放安装锁并保存日志，再显示结果或退出。另存为已成功但临时文件仍被占用时，会提示残留路径和原因，避免误报下载失败。
+          - **修复下载失败后卡在清理阶段的问题。** 无法打开临时文件时，程序会关闭未读取的响应，报告错误并释放安装锁。
+          - **修复断点续传异常。** 如果服务器返回的续传位置不匹配（HTTP 206）或拒绝续传范围（HTTP 416），下一次重试会从头下载该文件，并按原规则校验。
+
+          ## 安装能省多少时间
+
+          | 在本地 HTTP 服务上测试的场景 | 优化前 | 优化后 | 耗时减少 |
+          | --- | ---: | ---: | ---: |
+          | 空目录首次安装 | 4.735 秒 | 2.544 秒 | 46.3% |
+          | 已有全部资源，在同一目录新增实例 | 1.807 秒 | 0.469 秒 | 74.0% |
+
+          这是同一台 Linux 机器上 `a7929c6` 与 `071213f` 的对比。每轮提供 1,024 个不同的 16 KiB 资源，每次响应延迟 20 毫秒。每轮从安装开始计时，直到清理结束。表中列出 5 轮耗时的中位数。
+
+          优化前后，首次安装都发出 1,024 次资源请求，新增实例时都为 0 次。第二项主要省在本地文件处理上。**这些数字只描述受控环境下的安装耗时，公网下载速度会随带宽、延迟、磁盘和上游负载变化。** [查看测试记录](https://github.com/WeiPengyu407/craft-download-companion/blob/9f3f01835413f263dd9b27fee15e5c950b741d74/docs/testing.md)
+
+          ## 下载与使用
+
+          1. 下载本页的 Windows 包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，运行下方命令，将输出与清单中 Windows 包对应的值核对。构建未签名，若校验不一致请勿运行。
+          2. 关闭旧版工具，把新版**完整解压到新文件夹**，运行里面的 `CraftDownload.exe`。程序没有自动更新功能。开发者可另取 `CraftDownload-0.1.0-source.zip`。
+          3. 在 PCL2 的「版本选择」中打开正在使用的游戏文件夹，核对本工具显示的完整根目录。用新名称安装，完成后回到 PCL2 刷新版本列表。登录和启动仍由 PCL2 负责。
+
+          ```powershell
+          Get-FileHash .\CraftDownload-0.1.0-win-x64.zip -Algorithm SHA256
+          ```
+
+          本次 Windows 包的 SHA-256 为 `3bb7d4fe76bbe7338cbad58f5c380cba8139255c027f2c321977f782f3386b8c`。解压后可在 `BUILD_INFO.json` 中确认 `sourceCommit` 以 `9f3f018` 开头。
+
+          ## 验证范围
+
+          [本次 CI](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 中，Windows 与 Ubuntu 各通过同一套 41 项自动化测试，Windows x64 打包与 ZIP 检查通过。此前已在隔离目录中验证了 1.20.1 原版、同目录第二个原版实例和 Fabric Loader 0.20.1 + Fabric API 0.92.13 的安装文件。
+
+          **原生 Windows 上通过 PCL2 刷新识别新实例、登录并进入游戏的完整流程仍待验收。** 此前的 Windows EXE 交互测试在 CrossOver 中完成。各加载器和 Mod 组合的运行兼容性仍需分别验证，部分旧 LiteLoader 安装器的下载也受上游服务影响。
+
+          如需[反馈问题](https://github.com/WeiPengyu407/craft-download-companion/issues/new/choose)，请附上预览版标签、Windows 和 PCL2 版本、游戏与组件版本、失败步骤及脱敏日志。[查看相对首版的全部改动](https://github.com/WeiPengyu407/craft-download-companion/compare/v0.1.0-preview.1...v0.1.0-preview.2)
+          NOTES
+          gh release create "$TAG" --repo "$GH_REPO" --target "$TARGET" --prerelease \
+            --title '方块补全 0.1.0 · 预览版 2（资源提速与下载修复）' --notes-file notes.md \
+            files/CraftDownload-0.1.0-win-x64.zip files/CraftDownload-0.1.0-source.zip files/SHA256SUMS.txt
