@@ -8,6 +8,11 @@ const CONNECTION_ERRORS = new Set([
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
   'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'EAI_AGAIN', 'ENOTFOUND',
 ]);
+function discardUnreadBody(body) {
+  // An unread Undici stream can block close(), and destroying it emits an abort error.
+  body.once('error', () => {});
+  body.destroy();
+}
 function officialUrl(value) {
   const u = new URL(value);
   if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('下载地址必须是 HTTP(S)，且不得含用户名和密码。');
@@ -46,6 +51,7 @@ class Network {
     this.config = { mode: 'auto', mirror: MIRROR, ...config }; this.signal = signal; this.log = log; this.progress = progress;
     this.dispatcher = new EnvHttpProxyAgent({ connections: ASSET_CONCURRENCY, connect: { timeout: 15000 }, ...(proxy ? { httpsProxy: proxy, httpProxy: proxy } : {}) }).compose(interceptors.redirect({ maxRedirections: 5 }));
     this.bytes = 0; this.warnings = []; this.assetMirrorUntil = 0;
+    this.officialAssetSuccesses = 0;
   }
   urls(value) { return sourceUrls(value, this.config); }
   async response(url, { signal, headers = {} } = {}) {
@@ -93,20 +99,31 @@ class Network {
     const autoAsset = !urls && this.config.mode === 'auto' && info.sha1 && sources.length === 2
       && primary.startsWith('https://resources.download.minecraft.net/');
     const order = autoAsset && this.assetMirrorUntil > Date.now() ? [mirror, primary] : sources;
-    let connectionFailures = 0;
+    let connectionFailures = 0, restart = false;
     for (const url of order) {
       const source = new URL(url).host;
+      // A fallback can finish after another worker has already verified an official response.
+      const officialSuccesses = this.officialAssetSuccesses;
       for (let attempt = 0; attempt < 2; attempt++) {
         this.signal?.throwIfAborted();
         try {
           let offset = (await fs.stat(part).catch(() => null))?.size || 0;
-          if (!info.sha1 && !info.sha256 && !info.md5) offset = 0;
+          if (restart || (!info.sha1 && !info.sha256 && !info.md5)) offset = 0;
           if (info.size > 0 && offset >= info.size) offset = 0;
           const res = await this.response(url, { headers: offset ? { range: `bytes=${offset}-` } : {} });
+          // Keep the partial file until a full response can actually replace it.
+          if (res.statusCode === 416 && offset) restart = true;
           if (![200, 206].includes(res.statusCode)) { await res.body.dump(); throw new Error(`HTTP ${res.statusCode}`); }
-          if (res.statusCode === 206 && (!offset || !String(res.headers['content-range']).startsWith(`bytes ${offset}-`))) { res.body.destroy(); await fs.rm(part, { force: true }); throw new Error('服务器返回的续传位置不匹配。'); }
+          if (res.statusCode === 206 && (!offset || !String(res.headers['content-range']).startsWith(`bytes ${offset}-`))) {
+            discardUnreadBody(res.body);
+            restart = true;
+            throw new Error('服务器返回的续传位置不匹配。');
+          }
           if (res.statusCode === 200) offset = 0;
-          const file = await fs.open(part, offset ? 'a' : 'w'); let written = offset;
+          let file, written = offset;
+          try { file = await fs.open(part, offset ? 'a' : 'w'); }
+          catch (e) { discardUnreadBody(res.body); throw e; }
+          restart = false;
           try {
             for await (const chunk of res.body) {
               this.signal?.throwIfAborted(); await file.writeFile(chunk); written += chunk.length; this.bytes += chunk.length;
@@ -121,8 +138,12 @@ class Network {
           else { await fs.copyFile(part, dest, require('node:fs').constants.COPYFILE_EXCL); await this.cleanPart(part); }
           // Only promote a working mirror after both official attempts failed to connect.
           // One missing or corrupt object says nothing about the rest of the CDN.
-          if (autoAsset && url === primary) this.assetMirrorUntil = 0;
-          if (autoAsset && url === mirror && connectionFailures === 2 && this.assetMirrorUntil <= Date.now()) {
+          if (autoAsset && url === primary) {
+            this.officialAssetSuccesses++;
+            this.assetMirrorUntil = 0;
+          }
+          if (autoAsset && url === mirror && connectionFailures === 2
+              && officialSuccesses === this.officialAssetSuccesses && this.assetMirrorUntil <= Date.now()) {
             this.assetMirrorUntil = Date.now() + 30000;
             this.log('官方资源服务器连接失败，接下来 30 秒优先使用已通过校验的镜像。');
           }
