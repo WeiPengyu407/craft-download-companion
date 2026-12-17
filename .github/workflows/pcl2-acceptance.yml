@@ -7,7 +7,7 @@ permissions:
 jobs:
   desktop:
     name: Preview 2 installation and PCL2 offline trial (1.20.1)
-    if: github.repository == 'WeiPengyu407/craft-download-companion' && github.event.before == '6c90763cddf45c524a238b3cacf7c17c636752ea' && github.run_attempt == 1
+    if: github.repository == 'WeiPengyu407/craft-download-companion' && github.event.before == '5c5bb19e003c5bc04bce53373062bfc5f98cb42e' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 18
     env:

@@ -56,6 +56,7 @@ public static class ClientWin {
     [DllImport("user32")] public static extern bool GetClientRect(IntPtr h, out Rect box);
     [DllImport("user32")] public static extern bool ClientToScreen(IntPtr h, ref Pt p);
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 }
 '@
 function Get-ClientBox($game) {
@@ -83,6 +84,67 @@ function Save-Game($game,[string]$name) {
     $shot.Dispose()
     Write-Host "Captured $name (client $r)"
 }
+# The first trial reached the Chinese-language demo screen. Validate the dialog
+# layout before continuing; never click the left-hand purchase button.
+function Test-TrialDialog($game) {
+    $r = Get-ClientBox $game
+    if ($r.Width -ne 854 -or $r.Height -ne 480) { throw "Unexpected game resolution $r" }
+    $shot = [Drawing.Bitmap]::new($r.Width,$r.Height)
+    $canvas = [Drawing.Graphics]::FromImage($shot)
+    try {
+        $canvas.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$shot.Size)
+        foreach ($p in @(@(190,302),@(200,135),@(550,380),@(470,331))) {
+            $px = $shot.GetPixel($p[0],$p[1])
+            if ([Math]::Abs(198-[int]$px.R) -gt 5 -or $px.R -ne $px.G -or $px.G -ne $px.B) { return $false }
+        }
+        $white = 0
+        foreach ($x in @(506,508,510,512,532,542,544,546,548,556,562,564,578)) {
+            if ($shot.GetPixel($x,350).R -ge 235) { $white++ }
+        }
+        return ($white -ge 10 -and $shot.GetPixel(550,370).R -le 12 -and $shot.GetPixel(438,352).R -in (90..150))
+    } finally {
+        $canvas.Dispose()
+        $shot.Dispose()
+    }
+}
+function Continue-World($game) {
+    Save-Game $game 'demo'
+    $r = Get-ClientBox $game
+    if (!(Test-TrialDialog $game)) { throw 'Unexpected game screen' }
+    [void][Desk]::SetCursorPos(($r.X + 544),($r.Y + 352))
+    Start-Sleep -Milliseconds 400
+    if ([ClientWin]::GetForegroundWindow() -ne $game.MainWindowHandle) { throw 'Game lost focus' }
+    [Desk]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 180
+    [Desk]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Seconds 4
+    if (Test-TrialDialog $game) { throw 'Demo dialog still present' }
+    Save-Game $game 'world'
+    Write-Result 'Continued into the demo world using the right-hand button'
+    if ([ClientWin]::GetForegroundWindow() -ne $game.MainWindowHandle) { throw 'Game lost focus' }
+    [ClientWin]::keybd_event(32,57,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 1500
+    [ClientWin]::keybd_event(32,57,2,[UIntPtr]::Zero)
+    Start-Sleep -Seconds 3
+    Save-Game $game 'playing'
+}
+function Confirm-Save {
+    $saves = Join-Path $instance 'saves'
+    $worlds = @(Get-ChildItem -LiteralPath $saves -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'level.dat') })
+    if ($worlds.Count -ne 1) { throw 'Expected one saved local world' }
+    $world = $worlds[0].FullName
+    $players = @(Get-ChildItem -LiteralPath "$world\playerdata" -Filter '*.dat')
+    $stats = @(Get-ChildItem -LiteralPath "$world\stats" -Filter '*.json')
+    if (!$players.Count -or !$stats.Count) { throw 'No persisted local player data or statistics' }
+    $matched = @($stats | Where-Object { $_.BaseName -in $players.BaseName })
+    if ($matched.Count -ne 1) { throw 'Player statistics did not match player data' }
+    $counters = (Get-Content -LiteralPath $matched[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json).stats.'minecraft:custom'
+    $ticks = [int]$counters.'minecraft:play_time'
+    $jumps = [int]$counters.'minecraft:jump'
+    Write-Result "Local level.dat and matching player data verified. Play ticks $ticks, recorded jumps $jumps"
+    if ($ticks -le 0) { throw 'No play time recorded' }
+    if ($jumps -le 0) { Write-Warning 'Could not verify a jump from the saved statistics' }
+}
 function Test-World($game,$log) {
     $box = Get-ClientBox $game
     # With GUI scale 2 the top demo button is centered at y = height / 4 + 58 * 2.
@@ -105,10 +167,11 @@ function Test-World($game,$log) {
             $started = $true
             Write-Result 'Single-player integrated server starting'
         }
-        if ($started -and $data -match 'CDCTest joined the game' -and $data -match 'CDCTest.*logged in with entity id') {
-            Start-Sleep -Seconds 9
-            Save-Game $game 'world'
-            Write-Result 'CDCTest logged in with an entity ID and joined the local game in the isolated instance'
+        if ($started -and (Test-TrialDialog $game)) {
+            $entity = [bool]($data -match 'CDCTest.*logged in with entity id')
+            $join = [bool]($data -match 'CDCTest.*(joined the game|加入了游戏)')
+            Write-Result "Local server and demo dialog confirmed. Entity login $entity, localized join line $join"
+            Continue-World $game
             return
         }
         if (!$started -and [datetime]::UtcNow -gt $until.AddSeconds(-140)) { break }
@@ -147,9 +210,10 @@ function Test-Game {
                 Test-World $game $log
             } finally {
                 [void]$game.CloseMainWindow()
-                [void]$game.WaitForExit(20000)
-                if ($game.HasExited) { Write-Result "Game exit code $($game.ExitCode)" }
+                if (!$game.WaitForExit(45000)) { throw 'Game did not close normally' }
+                Write-Result 'Game window closed and process exited'
             }
+            Confirm-Save
             return
         }
     }
