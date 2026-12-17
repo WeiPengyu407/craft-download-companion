@@ -21,7 +21,7 @@
 > [!IMPORTANT]
 > [**0.1.0 预览版 2**](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) 已于 2026 年 12 月 16 日发布，适用于 Windows 10/11 x64。下载时请认准 `v0.1.0-preview.2`。
 >
-> **原生 Windows 下通过 PCL2 刷新识别新实例并进入游戏的完整流程仍待验收。** 安装前请核对游戏根目录。详见[测试记录](docs/testing.md)。
+> **[PCL2 离线试玩验收通过](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49946007854)。** 在 Windows Server 2025 上，PCL2 成功启动了预览版 2 安装的原版 Minecraft 1.20.1。Windows 10/11 桌面和微软账号登录仍待实测。安装前请核对游戏根目录。
 
 ![方块补全的版本下载界面](docs/images/home.png)
 
@@ -104,15 +104,13 @@
 
 [预览版 2 发布提交 `9f3f018` 的 CI](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 在 Windows 和 Ubuntu 上各通过 **41 项自动化测试**，Windows x64 打包和 ZIP 检查通过。新增的 5 项回归测试覆盖临时文件打开失败、镜像响应晚到和异常续传。
 
-2026 年 12 月 14 日的隔离安装验证覆盖 Windows 目标的 Minecraft 1.20.1 原版、同目录第二个原版实例，以及 Fabric Loader 0.20.1 + Fabric API 0.92.13。两套目录中的资源索引、资源文件和客户端 JAR 均通过复核。此前的 Windows EXE 和 Java 安装器测试在 CrossOver 中完成。
+**[PCL2 离线试玩验收](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49946007854)（2026 年 12 月 17 日）**。在 GitHub 托管的 Windows Server 2025 x64 测试机上，方块补全将原版 Minecraft 1.20.1 安装到中文路径。PCL2 2.99.1.1 识别了新实例。输入临时离线名并选择「试玩」后，成功进入单人世界。按住空格键后退出游戏，玩家统计文件记录了 3 次跳跃。
 
-以下项目仍需实机反馈：
+[多实例测试](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49795336963)也已通过。打开 PCL2「版本选择」后，同一目录下的两个实例都出现在列表中。
 
-- 原生 Windows 下的 PCL 目录发现与完整 GUI 流程。
-- PCL 直接识别安装结果，再通过正常账号进入游戏。
-- 各加载器组合的实际运行兼容性。
+测试使用 Java 17 和 Mesa llvmpipe 软件渲染，安装时联网下载资源。Windows 10/11 桌面上的目录发现与启动、显卡硬件加速、微软账号登录后进入完整版、完全断网启动及各加载器和 Mod 组合仍需分别验证。
 
-顶部 CI 徽章随主分支更新。[完整测试记录](docs/testing.md)按日期区分自动化测试、实际安装和待验收项目。
+2026 年 12 月 14 日的隔离安装测试还核对了 Fabric Loader 0.20.1 + Fabric API 0.92.13 的安装文件。此前的 Windows EXE 和 Java 安装器测试在 CrossOver 中完成。各轮测试的环境、步骤和限制见[测试记录](docs/testing.md)。顶部 CI 徽章随主分支更新。
 
 ## 常见问题
 

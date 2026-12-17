@@ -1,12 +1,27 @@
 # 方块补全 0.1.0 预览版测试记录
 
-目标平台为 Windows 10/11 x64。**原生 Windows 下通过 PCL2 刷新识别并进入游戏的完整验收仍待完成。** 下文按版本列出各阶段的记录。
+目标平台为 Windows 10/11 x64。**预览版 2 已在 Windows Server 2025 x64 上通过 PCL2 原版离线试玩验收。** Windows 10/11 桌面与微软账号登录仍待实测。
 
 ## 预览版 2
 
+### 2026-12-17 PCL2 离线试玩验收
+
+[离线试玩任务](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49946007854)使用[预览版 2 的 Windows x64 发布包](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2)（源码提交 `9f3f018`）和 PCL2 2.99.1.1。GitHub 托管的 Windows Server 2025 x64 测试机默认驱动无法创建所需的 OpenGL 窗口，因此在独立的 Java 17 目录中使用 Mesa 26.2.8 的 llvmpipe 软件渲染。
+
+| 步骤 | 实测结果 |
+| --- | --- |
+| 安装 | 在方块补全界面确认中文路径下的游戏目录，安装原版 Minecraft 1.20.1。客户端 JAR、资源索引、3,577 个资源文件和 64 个库文件的大小与 SHA-1 校验通过。 |
+| 启动 | PCL2 识别实例 `CDC-preview2-A`。输入临时离线名，在「正版验证」窗口选择「试玩」。游戏进程带有 `--demo` 参数，主菜单显示 1.20.1 Demo。 |
+| 进入世界 | 进入单人试玩世界，实例日志确认本地服务器启动、玩家获得实体 ID。点击「继续游戏」后按住空格键 1.5 秒。 |
+| 退出与存档 | 游戏进程退出后核对了 `level.dat`、玩家数据和同一玩家的统计文件，记录为 233 个游戏刻、3 次跳跃。 |
+
+[同目录多实例测试](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49795336963)单独验证了版本列表。安装第二个实例后，使用 PCL2 的 `--test` 模式打开「版本选择」，PCL2 生成的列表同时包含两个实例，仍选中第一个。该测试未启动第二个实例。
+
+本次安装联网获取资源，使用的是 PCL2 内置试玩入口。未测试完全断网启动、微软账号登录、完整版游戏或多人联机。
+
 ### 2026-12-16 预览版 2 发布验证
 
-[预览版 2](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) 对应提交 [`9f3f018`](https://github.com/WeiPengyu407/craft-download-companion/commit/9f3f01835413f263dd9b27fee15e5c950b741d74)。[CI #6](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 在 Windows Server 2025 和 Ubuntu 26.04 上各运行同一套 41 项自动化测试，全部通过，无跳过或取消。Windows x64 构建、归档检查与[预发布流程](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49757556475)均通过。原生 Windows 下通过 PCL2 启动游戏的流程仍待验收。
+[预览版 2](https://github.com/WeiPengyu407/craft-download-companion/releases/tag/v0.1.0-preview.2) 对应提交 [`9f3f018`](https://github.com/WeiPengyu407/craft-download-companion/commit/9f3f01835413f263dd9b27fee15e5c950b741d74)。[CI #6](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49756471445) 在 Windows Server 2025 和 Ubuntu 26.04 上各运行同一套 41 项自动化测试，全部通过，无跳过或取消。Windows x64 构建、归档检查与[预发布流程](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49757556475)均通过。该次发布 CI 未运行 PCL2，后续启动验收见上方 12 月 17 日的记录。
 
 [新增 5 项回归测试](https://github.com/WeiPengyu407/craft-download-companion/blob/9f3f01835413f263dd9b27fee15e5c950b741d74/test/network-regression.test.cjs) 在本地 HTTP 服务或模拟响应下覆盖以下情形。
 
@@ -88,8 +103,8 @@ Linux、Node.js 24.24.0。运行 `npm test`，36 项全部通过。新增测试�
 
 ## 仍需验收及已知限制
 
-- 在原生 Windows 10/11 上检查中文目录、PCL 快捷方式、正在运行的 PCL 和注册表目录发现；当前有配置解析测试与 CrossOver 运行记录，但不能替代原生系统行为。
-- 在 PCL 中刷新并直接看到新实例，再使用正常账号启动游戏。此前的验证未取得可用的 PCL 压缩包，未运行 PCL 本体。
+- 在 Windows 10/11 x64 桌面上验证中文路径、PCL2 快捷方式、运行中进程和注册表等目录发现方式，以及显卡硬件加速下的游戏启动。
+- 在 Windows 10/11 上手动刷新 PCL2 版本列表，使用有游戏授权的微软账号登录并进入完整版游戏。
 - 各加载器组合的游戏运行兼容性、全部历史版本及每个快照没有穷举。完成下载和安装不代表组件之间一定兼容。
 - 部分旧 LiteLoader 安装器另存为依赖 Jenkins 官方服务，此前测试时该服务超时。LiteLoader 自动安装使用另一条组件下载链，已通过实测。
 - 版本说明会打开对应社区 Wiki 或组件官方发布页；古老特殊版本的页面命名可能不同。
