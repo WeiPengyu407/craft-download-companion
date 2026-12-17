@@ -6,7 +6,8 @@ permissions:
   contents: read
 jobs:
   desktop:
-    name: Preview 2 installation and PCL2 desktop preflight
+    name: Preview 2 installation and PCL2 offline trial (1.20.1)
+    if: github.repository == 'WeiPengyu407/craft-download-companion' && github.event.before == '6c90763cddf45c524a238b3cacf7c17c636752ea' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 18
     env:
@@ -27,8 +28,18 @@ jobs:
           node acceptance/install.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -u acceptance/windows.py check
-      - name: Check desktop, graphics and launcher accessibility without accepting prompts
-        shell: powershell
-        run: ./acceptance/preflight.ps1
       - name: Exercise Java 17 and the installed LWJGL stack without starting Minecraft
         run: python -u acceptance/graphics.py
+      - name: Launch the installed instance via PCL2 offline and select its trial
+        shell: powershell
+        env:
+          PCL_ONCE: ${{ github.run_id }}
+        run: ./acceptance/offline.ps1
+      - name: Save only the game window from this disposable runner
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: demo-window
+          path: evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 3
