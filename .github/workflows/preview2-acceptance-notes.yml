@@ -1,0 +1,46 @@
+name: Sync Preview 2 PCL2 acceptance notes
+on:
+  push:
+    branches: ['docs/preview2-pcl2-acceptance-49946007854']
+    paths: ['.github/workflows/preview2-acceptance-notes.yml']
+permissions:
+  contents: write
+jobs:
+  notes:
+    if: github.repository == 'WeiPengyu407/craft-download-companion' && github.event.before == '8c66cd570f7af319ee70c6885f65bfc6f5e72180' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Replace the pending verification paragraph on the existing prerelease
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, json, subprocess
+          repo = 'repos/WeiPengyu407/craft-download-companion'
+          resource = repo + '/releases/484498051'
+          def get(path):
+              return json.loads(subprocess.check_output(['gh','api',path]))
+          def check(ok, why):
+              if not ok:
+                  raise SystemExit(why)
+          def fixed(r):
+              return ([r[k] for k in ('id','tag_name','name','target_commitish','draft','prerelease','published_at')],
+                      sorted((a['id'],a['name'],a['size'],a['digest']) for a in r['assets']))
+          tag = get(repo + '/git/ref/tags/v0.1.0-preview.2')['object']
+          check(tag['sha'] == '9f3f01835413f263dd9b27fee15e5c950b741d74', 'Tag moved')
+          release = get(resource)
+          check(release['id'] == 484498051 and release['tag_name'] == 'v0.1.0-preview.2' and release['prerelease'] and not release['draft'], 'Unexpected release')
+          old = release['body']
+          check(hashlib.sha256(old.encode()).hexdigest() == 'acc1fc595425de55dc663690e373836b6490b6c7575367262423997031ce2b27', 'Release text changed')
+          paragraph = "**原生 Windows 上通过 PCL2 刷新识别新实例、登录并进入游戏的完整流程仍待验收。** 此前的 Windows EXE 交互测试在 CrossOver 中完成。各加载器和 Mod 组合的运行兼容性仍需分别验证，部分旧 LiteLoader 安装器的下载也受上游服务影响。"
+          replacement = "**[PCL2 离线试玩验收通过](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49946007854)（2026 年 12 月 17 日补充）**。在 GitHub 托管的 Windows Server 2025 x64 测试机上，使用本页的 Windows 包将原版 Minecraft 1.20.1 安装到中文路径。PCL2 2.99.1.1 识别了新实例。输入临时离线名并选择「试玩」后，成功进入单人世界。按住空格键后退出游戏，玩家统计文件记录了 3 次跳跃。[多实例测试](https://github.com/WeiPengyu407/craft-download-companion/actions/runs/49795336963)也确认 PCL2 的「版本选择」列出了同一目录下的两个实例。\n\n测试使用 Java 17 和 Mesa llvmpipe 软件渲染，安装时联网下载资源。Windows 10/11 桌面、显卡硬件加速、微软账号登录与完整版游戏、完全断网启动，以及各加载器和 Mod 组合仍待验证。部分旧 LiteLoader 安装器的下载仍受上游服务影响。"
+          check(old.count(paragraph) == 1, 'Expected exactly one outdated paragraph')
+          body = old.replace(paragraph, replacement)
+          subprocess.run(['gh','api','--method','PATCH',resource,'--input','-','--silent'],
+                         input=json.dumps({'body':body}).encode(), check=True)
+          result = get(resource)
+          check(result['body'] == body, 'Body verification failed')
+          check(fixed(result) == fixed(release), 'Release metadata or asset mismatch')
+          check(get(repo + '/git/ref/tags/v0.1.0-preview.2')['object'] == tag, 'Tag verification failed')
+          print('Verified updated PCL2 test notes, unchanged release metadata, tag and assets.')
